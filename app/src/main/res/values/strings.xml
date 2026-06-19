@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Gallery Favourites</string>
+    <string name="app_title">Gallery Favourites Exporter</string>
+    <string name="initializing">Initializing...</string>
+    <string name="select_directory">Select Export Directory</string>
+    <string name="export_favourites">Export as Text</string>
+    <string name="export_csv">Export as CSV</string>
+    <string name="instructions">This app will export the file paths of your favourite photos and videos. First, grant permissions, then select a directory. Export as text for simple paths, or as CSV for detailed metadata.</string>
+</resources>
