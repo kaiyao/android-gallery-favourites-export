@@ -22,7 +22,29 @@
         android:textAlignment="center"
         android:textSize="16sp"
         android:layout_marginBottom="32dp"
-        android:minHeight="80dp" />
+        android:minHeight="30dp" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/export_directory_label"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:layout_marginBottom="8dp" />
+
+    <TextView
+        android:id="@+id/directoryPathText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/no_directory_selected"
+        android:textSize="12sp"
+        android:textColor="#666666"
+        android:background="#F5F5F5"
+        android:padding="12dp"
+        android:layout_marginBottom="16dp"
+        android:fontFamily="monospace"
+        android:ellipsize="none"
+        android:singleLine="false" />
 
     <Button
         android:id="@+id/selectDirButton"

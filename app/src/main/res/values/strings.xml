@@ -11,4 +11,6 @@
     <string name="import_preview_message">The following files are not currently marked as favourites. Do you want to mark them?</string>
     <string name="mark_favourites">Mark as Favourites</string>
     <string name="cancel">Cancel</string>
+    <string name="export_directory_label">Export Directory:</string>
+    <string name="no_directory_selected">None selected</string>
 </resources>

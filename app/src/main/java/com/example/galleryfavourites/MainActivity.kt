@@ -41,12 +41,18 @@ data class MediaItem(
 
 class MainActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
+    private lateinit var directoryPathText: TextView
     private lateinit var selectDirButton: Button
     private lateinit var exportButton: Button
     private lateinit var exportCsvButton: Button
     private lateinit var importCsvButton: Button
     private var selectedDirectoryUri: Uri? = null
     private var pendingFilesToMark: List<String> = emptyList()
+
+    companion object {
+        private const val PREFS_NAME = "GalleryFavouritesPrefs"
+        private const val KEY_DIRECTORY_URI = "selected_directory_uri"
+    }
 
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -69,6 +75,8 @@ class MainActivity : AppCompatActivity() {
                 it,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
+            saveSelectedDirectory(it)
+            updateDirectoryDisplay(it)
             updateStatus("Directory selected. Ready to export or import.")
             exportButton.isEnabled = true
             exportCsvButton.isEnabled = true
@@ -106,6 +114,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         statusText = findViewById(R.id.statusText)
+        directoryPathText = findViewById(R.id.directoryPathText)
         selectDirButton = findViewById(R.id.selectDirButton)
         exportButton = findViewById(R.id.exportButton)
         exportCsvButton = findViewById(R.id.exportCsvButton)
@@ -127,6 +136,7 @@ class MainActivity : AppCompatActivity() {
             selectCsvFile()
         }
 
+        loadSavedDirectory()
         checkAndRequestPermissions()
     }
 
@@ -763,6 +773,74 @@ class MainActivity : AppCompatActivity() {
     private fun updateStatus(message: String) {
         runOnUiThread {
             statusText.text = message
+        }
+    }
+
+    private fun saveSelectedDirectory(uri: Uri) {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        prefs.edit().putString(KEY_DIRECTORY_URI, uri.toString()).apply()
+    }
+
+    private fun loadSavedDirectory() {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val uriString = prefs.getString(KEY_DIRECTORY_URI, null)
+
+        if (uriString != null) {
+            try {
+                val uri = Uri.parse(uriString)
+                val persistedUris = contentResolver.persistedUriPermissions
+
+                val hasPermission = persistedUris.any { permission ->
+                    permission.uri == uri &&
+                    permission.isReadPermission &&
+                    permission.isWritePermission
+                }
+
+                if (hasPermission) {
+                    selectedDirectoryUri = uri
+                    updateDirectoryDisplay(uri)
+                    exportButton.isEnabled = true
+                    exportCsvButton.isEnabled = true
+                    importCsvButton.isEnabled = true
+                    updateStatus("Ready to export or import.")
+                } else {
+                    prefs.edit().remove(KEY_DIRECTORY_URI).apply()
+                    updateDirectoryDisplay(null)
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                prefs.edit().remove(KEY_DIRECTORY_URI).apply()
+                updateDirectoryDisplay(null)
+            }
+        } else {
+            updateDirectoryDisplay(null)
+        }
+    }
+
+    private fun updateDirectoryDisplay(uri: Uri?) {
+        directoryPathText.text = if (uri != null) {
+            getDirectoryPathFromUri(uri)
+        } else {
+            getString(R.string.no_directory_selected)
+        }
+    }
+
+    private fun getDirectoryPathFromUri(uri: Uri): String {
+        return try {
+            val docId = DocumentsContract.getTreeDocumentId(uri)
+            val split = docId.split(":")
+            if (split.size >= 2) {
+                val type = split[0]
+                val path = split[1]
+                when (type) {
+                    "primary" -> "Internal Storage/$path"
+                    else -> "$type/$path"
+                }
+            } else {
+                docId
+            }
+        } catch (e: Exception) {
+            uri.path ?: "Unknown path"
         }
     }
 }
