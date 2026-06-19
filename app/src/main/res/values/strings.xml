@@ -5,5 +5,10 @@
     <string name="select_directory">Select Export Directory</string>
     <string name="export_favourites">Export as Text</string>
     <string name="export_csv">Export as CSV</string>
-    <string name="instructions">This app will export the file paths of your favourite photos and videos. First, grant permissions, then select a directory. Export as text for simple paths, or as CSV for detailed metadata.</string>
+    <string name="import_csv">Import from CSV</string>
+    <string name="instructions">This app will export the file paths of your favourite photos and videos. First, grant permissions, then select a directory. Export as text for simple paths, or as CSV for detailed metadata. You can also import a previously exported CSV to mark files as favourites.</string>
+    <string name="import_preview_title">Mark Files as Favourites?</string>
+    <string name="import_preview_message">The following files are not currently marked as favourites. Do you want to mark them?</string>
+    <string name="mark_favourites">Mark as Favourites</string>
+    <string name="cancel">Cancel</string>
 </resources>

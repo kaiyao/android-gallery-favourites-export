@@ -2,6 +2,8 @@ package com.example.galleryfavourites
 
 import android.Manifest
 import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -13,14 +15,18 @@ import android.provider.MediaStore
 import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.BufferedReader
 import java.io.File
+import java.io.InputStreamReader
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -38,7 +44,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var selectDirButton: Button
     private lateinit var exportButton: Button
     private lateinit var exportCsvButton: Button
+    private lateinit var importCsvButton: Button
     private var selectedDirectoryUri: Uri? = null
+    private var pendingFilesToMark: List<String> = emptyList()
 
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -61,9 +69,35 @@ class MainActivity : AppCompatActivity() {
                 it,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
-            updateStatus("Directory selected. Ready to export.")
+            updateStatus("Directory selected. Ready to export or import.")
             exportButton.isEnabled = true
             exportCsvButton.isEnabled = true
+            importCsvButton.isEnabled = true
+        }
+    }
+
+    private val selectCsvFileLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        uri?.let {
+            importCsvFile(it)
+        }
+    }
+
+    private val writeRequestLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            updateStatus("Permission granted. Marking files...")
+            markFilesAsFavourites(pendingFilesToMark)
+        } else {
+            updateStatus("Permission denied. Cannot mark files as favourites.")
+            Toast.makeText(
+                this,
+                "Permission denied to modify files",
+                Toast.LENGTH_SHORT
+            ).show()
+            importCsvButton.isEnabled = true
         }
     }
 
@@ -75,6 +109,7 @@ class MainActivity : AppCompatActivity() {
         selectDirButton = findViewById(R.id.selectDirButton)
         exportButton = findViewById(R.id.exportButton)
         exportCsvButton = findViewById(R.id.exportCsvButton)
+        importCsvButton = findViewById(R.id.importCsvButton)
 
         selectDirButton.setOnClickListener {
             selectDirectoryLauncher.launch(null)
@@ -86,6 +121,10 @@ class MainActivity : AppCompatActivity() {
 
         exportCsvButton.setOnClickListener {
             exportFavouritesCsv()
+        }
+
+        importCsvButton.setOnClickListener {
+            selectCsvFile()
         }
 
         checkAndRequestPermissions()
@@ -393,6 +432,333 @@ class MainActivity : AppCompatActivity() {
                 false
             }
         }
+
+    private fun selectCsvFile() {
+        selectCsvFileLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain"))
+    }
+
+    private fun importCsvFile(csvUri: Uri) {
+        importCsvButton.isEnabled = false
+        updateStatus("Reading CSV file...")
+
+        lifecycleScope.launch {
+            try {
+                val pathsFromCsv = readCsvFile(csvUri)
+
+                if (pathsFromCsv.isEmpty()) {
+                    updateStatus("No valid file paths found in CSV.")
+                    Toast.makeText(
+                        this@MainActivity,
+                        "No valid file paths found in CSV",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    importCsvButton.isEnabled = true
+                    return@launch
+                }
+
+                updateStatus("Checking favourite status for ${pathsFromCsv.size} files...")
+
+                val nonFavourites = checkNonFavouriteFiles(pathsFromCsv)
+
+                if (nonFavourites.isEmpty()) {
+                    updateStatus("All files are already marked as favourites!")
+                    Toast.makeText(
+                        this@MainActivity,
+                        "All files are already favourites",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    importCsvButton.isEnabled = true
+                    return@launch
+                }
+
+                showImportConfirmationDialog(nonFavourites)
+
+            } catch (e: Exception) {
+                updateStatus("Error reading CSV: ${e.message}")
+                Toast.makeText(
+                    this@MainActivity,
+                    "Error: ${e.message}",
+                    Toast.LENGTH_SHORT
+                ).show()
+                importCsvButton.isEnabled = true
+            }
+        }
+    }
+
+    private suspend fun readCsvFile(uri: Uri): List<String> = withContext(Dispatchers.IO) {
+        val paths = mutableListOf<String>()
+        try {
+            contentResolver.openInputStream(uri)?.use { inputStream ->
+                BufferedReader(InputStreamReader(inputStream)).use { reader ->
+                    var isFirstLine = true
+                    var line: String?
+                    while (reader.readLine().also { line = it } != null) {
+                        if (isFirstLine) {
+                            isFirstLine = false
+                            continue
+                        }
+
+                        line?.let { csvLine ->
+                            val parts = parseCsvLine(csvLine)
+                            if (parts.size >= 3) {
+                                val path = parts[2]
+                                if (path.isNotEmpty()) {
+                                    paths.add(path)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        paths
+    }
+
+    private fun parseCsvLine(line: String): List<String> {
+        val result = mutableListOf<String>()
+        var current = StringBuilder()
+        var inQuotes = false
+
+        for (i in line.indices) {
+            val char = line[i]
+            when {
+                char == '"' && (i + 1 < line.length && line[i + 1] == '"') -> {
+                    current.append('"')
+                    i.plus(1)
+                }
+                char == '"' -> {
+                    inQuotes = !inQuotes
+                }
+                char == ',' && !inQuotes -> {
+                    result.add(current.toString())
+                    current = StringBuilder()
+                }
+                else -> {
+                    current.append(char)
+                }
+            }
+        }
+        result.add(current.toString())
+        return result
+    }
+
+    private suspend fun checkNonFavouriteFiles(paths: List<String>): List<String> =
+        withContext(Dispatchers.IO) {
+            val nonFavourites = mutableListOf<String>()
+
+            paths.forEach { path ->
+                val isFavourite = checkIfFileIsFavourite(path)
+                if (!isFavourite) {
+                    nonFavourites.add(path)
+                }
+            }
+
+            nonFavourites
+        }
+
+    private fun checkIfFileIsFavourite(filePath: String): Boolean {
+        val projection = arrayOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.Files.FileColumns.IS_FAVORITE
+        )
+
+        val selection = "${MediaStore.Files.FileColumns.DATA} = ?"
+        val selectionArgs = arrayOf(filePath)
+
+        contentResolver.query(
+            MediaStore.Files.getContentUri("external"),
+            projection,
+            selection,
+            selectionArgs,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val isFavColumn = cursor.getColumnIndex(MediaStore.Files.FileColumns.IS_FAVORITE)
+                if (isFavColumn >= 0) {
+                    return cursor.getInt(isFavColumn) == 1
+                }
+            }
+        }
+
+        return false
+    }
+
+    private fun showImportConfirmationDialog(files: List<String>) {
+        val dialogView = layoutInflater.inflate(R.layout.dialog_import_preview, null)
+        val fileListText = dialogView.findViewById<TextView>(R.id.fileListText)
+        val dialogMessage = dialogView.findViewById<TextView>(R.id.dialogMessage)
+
+        dialogMessage.text = "The following ${files.size} file(s) are not currently marked as favourites. Do you want to mark them?"
+
+        fileListText.text = files.joinToString("\n") { path ->
+            "• ${path.substringAfterLast("/")}"
+        }
+
+        AlertDialog.Builder(this)
+            .setView(dialogView)
+            .setPositiveButton(R.string.mark_favourites) { dialog, _ ->
+                pendingFilesToMark = files
+                requestWritePermissionAndMark(files)
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.cancel) { dialog, _ ->
+                updateStatus("Import cancelled.")
+                importCsvButton.isEnabled = true
+                dialog.dismiss()
+            }
+            .setCancelable(false)
+            .show()
+    }
+
+    private fun requestWritePermissionAndMark(files: List<String>) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            lifecycleScope.launch {
+                val uris = getUrisForFiles(files)
+                if (uris.isEmpty()) {
+                    updateStatus("Could not find files in MediaStore.")
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Files not found in MediaStore",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    importCsvButton.isEnabled = true
+                    return@launch
+                }
+
+                try {
+                    val writeRequest = MediaStore.createWriteRequest(contentResolver, uris)
+                    val intentSenderRequest = IntentSenderRequest.Builder(writeRequest.intentSender).build()
+                    writeRequestLauncher.launch(intentSenderRequest)
+                } catch (e: Exception) {
+                    updateStatus("Error requesting permission: ${e.message}")
+                    importCsvButton.isEnabled = true
+                }
+            }
+        } else {
+            markFilesAsFavourites(files)
+        }
+    }
+
+    private suspend fun getUrisForFiles(paths: List<String>): List<Uri> = withContext(Dispatchers.IO) {
+        val uris = mutableListOf<Uri>()
+        paths.forEach { path ->
+            val fileInfo = getFileIdAndTypeFromPath(path)
+            if (fileInfo != null) {
+                val baseUri = when (fileInfo.second) {
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE ->
+                        MediaStore.Images.Media.getContentUri("external")
+                    MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO ->
+                        MediaStore.Video.Media.getContentUri("external")
+                    else -> null
+                }
+
+                if (baseUri != null) {
+                    val uri = ContentUris.withAppendedId(baseUri, fileInfo.first)
+                    uris.add(uri)
+                }
+            }
+        }
+        uris
+    }
+
+    private fun markFilesAsFavourites(files: List<String>) {
+        updateStatus("Marking ${files.size} files as favourites...")
+
+        lifecycleScope.launch {
+            try {
+                val marked = markFiles(files)
+
+                updateStatus("Successfully marked $marked of ${files.size} files as favourites!")
+                Toast.makeText(
+                    this@MainActivity,
+                    "Marked $marked files as favourites",
+                    Toast.LENGTH_LONG
+                ).show()
+            } catch (e: Exception) {
+                updateStatus("Error marking files: ${e.message}")
+                Toast.makeText(
+                    this@MainActivity,
+                    "Error: ${e.message}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } finally {
+                importCsvButton.isEnabled = true
+            }
+        }
+    }
+
+    private suspend fun markFiles(paths: List<String>): Int = withContext(Dispatchers.IO) {
+        var successCount = 0
+
+        paths.forEach { path ->
+            val fileInfo = getFileIdAndTypeFromPath(path)
+            if (fileInfo != null) {
+                val success = setFileFavourite(fileInfo.first, fileInfo.second, true)
+                if (success) {
+                    successCount++
+                }
+            }
+        }
+
+        successCount
+    }
+
+    private fun getFileIdFromPath(filePath: String): Long? {
+        return getFileIdAndTypeFromPath(filePath)?.first
+    }
+
+    private fun getFileIdAndTypeFromPath(filePath: String): Pair<Long, Int>? {
+        val projection = arrayOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.Files.FileColumns.MEDIA_TYPE
+        )
+        val selection = "${MediaStore.Files.FileColumns.DATA} = ?"
+        val selectionArgs = arrayOf(filePath)
+
+        contentResolver.query(
+            MediaStore.Files.getContentUri("external"),
+            projection,
+            selection,
+            selectionArgs,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idColumn = cursor.getColumnIndex(MediaStore.Files.FileColumns._ID)
+                val typeColumn = cursor.getColumnIndex(MediaStore.Files.FileColumns.MEDIA_TYPE)
+                if (idColumn >= 0 && typeColumn >= 0) {
+                    return Pair(cursor.getLong(idColumn), cursor.getInt(typeColumn))
+                }
+            }
+        }
+
+        return null
+    }
+
+    private fun setFileFavourite(fileId: Long, mediaType: Int, isFavourite: Boolean): Boolean {
+        return try {
+            val baseUri = when (mediaType) {
+                MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE ->
+                    MediaStore.Images.Media.getContentUri("external")
+                MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO ->
+                    MediaStore.Video.Media.getContentUri("external")
+                else -> MediaStore.Files.getContentUri("external")
+            }
+
+            val uri = ContentUris.withAppendedId(baseUri, fileId)
+
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_FAVORITE, if (isFavourite) 1 else 0)
+            }
+
+            val updated = contentResolver.update(uri, values, null, null)
+            updated > 0
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
 
     private fun updateStatus(message: String) {
         runOnUiThread {
